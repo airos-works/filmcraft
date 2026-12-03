@@ -73,6 +73,7 @@ pub mod source_playback;
 pub mod state;
 pub mod theme;
 mod theme_favorites;
+pub mod touch_api;
 pub mod updates_ui;
 pub mod widgets;
 

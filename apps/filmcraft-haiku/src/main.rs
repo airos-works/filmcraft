@@ -47,6 +47,8 @@ mod scanout;
 mod services;
 #[cfg(target_os = "haiku")]
 mod shell;
+// air/OS Mobile's touch layout (MobileShell).
+mod touch;
 mod viewports;
 
 #[cfg(not(target_os = "haiku"))]

@@ -41,6 +41,9 @@ pub struct Shell {
     /// ([`frame_interval`]).
     last_root: Instant,
     min_interval: Duration,
+    /// air/OS Mobile: the touch layout's presentation, metrics, native sheets and state; the app
+    /// draws with it (`touch_api::set_layout`) while the main window is in MobileShell.
+    touch: Rc<RefCell<crate::touch::film::State>>,
 }
 
 /// The shortest time between two frames of the main window: a display's refresh (60 Hz;
@@ -150,7 +153,27 @@ impl Shell {
             menu,
             last_root: Instant::now(),
             min_interval: frame_interval(),
+            touch: Rc::new(RefCell::new(crate::touch::film::State { touch: crate::touch::Touch::new(ui_scale), layout: crate::touch::film::Layout::default() })),
         })
+    }
+
+    /// The touch layout (air/OS Mobile) or the desktop's for the main window.
+    fn set_mobile(&mut self, mobile: bool) {
+        let mut st = self.touch.borrow_mut();
+        if mobile == st.touch.mobile {
+            return;
+        }
+        log::info!(target: LOG, "{} layout", if mobile { "touch" } else { "desktop" });
+        st.touch.mobile = mobile;
+        st.touch.refresh();
+        st.entered();
+        drop(st);
+        if mobile {
+            let touch = self.touch.clone();
+            filmcraft_ui_egui::touch_api::set_layout(Some(Box::new(move |app, ui| crate::touch::film::frame(app, ui, &mut touch.borrow_mut()))));
+        } else {
+            filmcraft_ui_egui::touch_api::set_layout(None);
+        }
     }
 
     /// Runs until the app quits.
@@ -229,6 +252,16 @@ impl Shell {
                 }
                 kind::COLORS => {
                     self.check_density();
+                    self.touch.borrow_mut().touch.refresh();
+                    self.viewports.request(ViewportId::ROOT, Duration::ZERO);
+                }
+                // MobileShell switched the main window's presentation (it can repeat).
+                kind::MOBILE_VIEW if ev.window == self.root => {
+                    self.set_mobile(ev.x != 0.0);
+                    self.viewports.request(ViewportId::ROOT, Duration::ZERO);
+                }
+                kind::SHEET_ANSWER => {
+                    self.touch.borrow_mut().touch.answer(ev.id, ev.buttons);
                     self.viewports.request(ViewportId::ROOT, Duration::ZERO);
                 }
                 _ => {}

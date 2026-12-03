@@ -159,6 +159,14 @@ the wordmark (`crates/ui-egui/src/brand.rs`), About says in plain text that this
 of FilmCraft by the ArtCraft team, and the README credits upstream the same way. The community
 links (Discord, website, GitHub) stay, as text.
 
+## air/OS Mobile (touch layout)
+
+Since `0.17.0~airos1-4`, under MobileShell the main window switches to a touch layout after iMovie for
+iPad: a project browser, the Program viewer over a metal transport bar and the
+Timeline, the clip's actions in a native action sheet, and the Media and
+Inspector panes as sheets. The native menu bar is hidden while it shows. See
+[mobile.md](mobile.md).
+
 ## Build and package
 
 ```sh

@@ -390,7 +390,14 @@ impl FilmcraftApp {
         }
         // A panic in one panel must not close the app (losing unsaved work) or leave a blank
         // window: catch it, keep the session, and say what happened.
-        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.frame(ui))).is_err() {
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            // air/OS Mobile: the host's touch layout instead of the desktop's (touch_api.rs).
+            if !crate::touch_api::draw(self, ui) {
+                self.frame(ui);
+            }
+        }))
+        .is_err()
+        {
             self.ui_error = Some(crash::take_last().unwrap_or_else(|| "unknown error".into()));
             self.playback.playing = false;
         }

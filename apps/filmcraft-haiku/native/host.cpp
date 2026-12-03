@@ -52,6 +52,8 @@
 #include <View.h>
 #include <Window.h>
 
+#include "mobile-kit/MobileKit.h"
+
 #include <dlfcn.h>
 #include <math.h>
 #include <stdint.h>
@@ -138,6 +140,11 @@ enum {
 	PC_COLORS = 18,
 	PC_MENU = 19,
 	PC_SCREEN_PICK = 20,
+	// air/OS Mobile: the main window changed presentation (x: 1 touch
+	// layout, 0 desktop), and an action sheet's answer (id, the item's index
+	// in buttons, -1 when it was dismissed).
+	PC_MOBILE_VIEW = 21,
+	PC_SHEET_ANSWER = 22,
 };
 
 static const uint32 kDialogAnswer = 'dcDA';
@@ -149,6 +156,8 @@ static const uint32 kMenuItem = 'pcMI';
 static const uint32 kMenuMinimize = 'pcMm';
 static const uint32 kMenuZoom = 'pcMz';
 static const uint32 kMenuClose = 'pcMc';
+// An action sheet's item (pc_host_action_sheet): "sheet" and "index".
+static const uint32 kSheetAnswer = 'pcSA';
 
 
 // #pragma mark - Event queue
@@ -811,6 +820,17 @@ public:
 				// The interface's close, with its Save Changes prompt.
 				PostMessage(B_QUIT_REQUESTED);
 				break;
+			case BMobileKit::B_MOBILE_VIEW_CHANGED:
+				SetMobileView(message->GetBool("mobile", false));
+				break;
+			case kSheetAnswer:
+			{
+				PcEvent event = MakeEvent(PC_SHEET_ANSWER, fId);
+				event.id = message->GetInt32("sheet", 0);
+				event.buttons = message->GetInt32("index", -1);
+				Push(event);
+				break;
+			}
 			default:
 				BWindow::MessageReceived(message);
 		}
@@ -836,13 +856,28 @@ public:
 			if (bar != NULL) {
 				AddChild(bar);
 				SetKeyMenuBar(bar);
+				// air/OS Mobile has no menu bar: the touch layout's ⋯
+				// button has the commands.
+				if (fMobile)
+					bar->Hide();
 			}
 		}
 		LayoutCanvas();
 		// The window grows by the menu bar (or shrinks when it goes), so the
-		// canvas keeps its size and minimum.
+		// canvas keeps its size and minimum. In the touch layout the shell
+		// sizes the window, and the desktop's limits change instead.
 		int32 delta = fViewTop - oldTop;
-		if (delta != 0 && !fFullscreen) {
+		if (fMobile) {
+			float height = 0;
+			if (fMenuBar != NULL) {
+				float width;
+				fMenuBar->GetPreferredSize(&width, &height);
+				height += 1;
+			}
+			fDesktopLimits.top += height - fMobileMenuHeight;
+			fDesktopLimits.bottom += height - fMobileMenuHeight;
+			fMobileMenuHeight = height;
+		} else if (delta != 0 && !fFullscreen) {
 			float minWidth, maxWidth, minHeight, maxHeight;
 			GetSizeLimits(&minWidth, &maxWidth, &minHeight, &maxHeight);
 			SetSizeLimits(minWidth, maxWidth, minHeight + delta,
@@ -854,7 +889,7 @@ public:
 	void LayoutCanvas()
 	{
 		float top = 0;
-		if (fMenuBar != NULL) {
+		if (fMenuBar != NULL && !fMobile) {
 			float width, height;
 			fMenuBar->GetPreferredSize(&width, &height);
 			fMenuBar->ResizeTo(Bounds().Width(), height);
@@ -961,6 +996,38 @@ public:
 
 	int32 Id() const { return fId; }
 
+	// air/OS Mobile (MobileShell): the touch layout (borderless, filling the
+	// work area, no menu bar and no size limits) or the desktop's. Called
+	// with the window locked, by Mobile Kit's PrepareWindow and on
+	// B_MOBILE_VIEW_CHANGED (which can repeat); the shell itself sets the
+	// look and the frame, and restores them.
+	void SetMobileView(bool mobile)
+	{
+		if (mobile != fMobile) {
+			fMobile = mobile;
+			if (mobile) {
+				GetSizeLimits(&fDesktopLimits.left, &fDesktopLimits.right,
+					&fDesktopLimits.top, &fDesktopLimits.bottom);
+				// The limits count the menu bar (SetMenuBar).
+				fMobileMenuHeight = fViewTop;
+				SetSizeLimits(0, 32768, 0, 32768);
+				if (fMenuBar != NULL && !fMenuBar->IsHidden())
+					fMenuBar->Hide();
+			} else {
+				SetSizeLimits(fDesktopLimits.left, fDesktopLimits.right,
+					fDesktopLimits.top, fDesktopLimits.bottom);
+				if (fMenuBar != NULL && fMenuBar->IsHidden())
+					fMenuBar->Show();
+			}
+			LayoutCanvas();
+		}
+		PcEvent event = MakeEvent(PC_MOBILE_VIEW, fId);
+		event.x = mobile ? 1 : 0;
+		Push(event);
+	}
+
+	bool IsMobile() const { return fMobile; }
+
 private:
 	int32 fId;
 	PcView* fView;
@@ -979,6 +1046,13 @@ private:
 	bool fFullscreen;
 	BRect fSavedFrame;
 	window_look fSavedLook;
+
+	bool fMobile = false;
+	// The desktop's size limits (min width, max width, min height, max
+	// height in left, right, top, bottom) while the touch layout has none,
+	// and the menu bar's height they gained meanwhile.
+	BRect fDesktopLimits;
+	float fMobileMenuHeight = 0;
 };
 
 
@@ -1514,6 +1588,14 @@ pc_host_open_window(const char* title, float x, float y, float width,
 		window->Zoom();
 	if ((flags & PC_WINDOW_FULLSCREEN) != 0)
 		window->SetFullscreen(true);
+	// The main window has a touch layout for air/OS Mobile: in a running
+	// MobileShell it starts in it (borderless, filling the work area); the
+	// shell switches it later with B_MOBILE_VIEW_CHANGED.
+	if (sMainWindow == id) {
+		BMobileKit::PrepareWindow(window, [window](bool mobile) {
+			window->SetMobileView(mobile);
+		});
+	}
 	// A window made hidden stays locked by its maker (as BWindow's
 	// constructor leaves it) until it is first shown.
 	if ((flags & PC_WINDOW_HIDDEN) == 0)
@@ -2240,6 +2322,157 @@ void
 pc_host_beep()
 {
 	beep();
+}
+
+
+// #pragma mark - air/OS Mobile
+
+
+// Keep in step with `MobileMetrics` in src/host.rs.
+struct PcMobileMetrics {
+	// Mobile Kit's TargetSize() and ControlHeight() (layout coordinates) and
+	// the plain font's size.
+	float target;
+	float control_height;
+	float font_size;
+	int32_t dark;
+	// CurrentSkin()'s colours, 0xRRGGBBAA, in the order of `SKIN` in
+	// src/touch/kit.rs.
+	uint32_t colors[32];
+};
+
+
+static uint32_t
+Rgba(rgb_color color)
+{
+	return ((uint32_t)color.red << 24) | ((uint32_t)color.green << 16)
+		| ((uint32_t)color.blue << 8) | color.alpha;
+}
+
+
+void
+pc_host_mobile_metrics(PcMobileMetrics* metrics)
+{
+	memset(metrics, 0, sizeof(*metrics));
+	metrics->target = BMobileKit::TargetSize();
+	metrics->control_height = BMobileKit::ControlHeight();
+	metrics->font_size = be_plain_font->Size();
+	metrics->dark = BMobileKit::IsDarkPanel() ? 1 : 0;
+	const BMobileKit::Skin& skin = BMobileKit::CurrentSkin();
+	const rgb_color colors[] = {
+		skin.barTop, skin.barBottom, skin.barHighlight, skin.barEdge,
+		skin.controlTop, skin.controlBottom, skin.controlBorder,
+		skin.controlText, skin.controlEmboss, skin.pressedTop,
+		skin.pressedBottom, skin.selectedTop, skin.selectedBottom,
+		skin.selectedText, skin.trackTop, skin.trackBottom, skin.trackFill,
+		skin.knobTop, skin.knobBottom, skin.knobBorder, skin.pageTop,
+		skin.pageBottom, skin.pageText, skin.pageSecondary, skin.stage,
+		skin.displayTop, skin.displayBottom, skin.displayText, skin.fillTop,
+		skin.fillBottom, skin.selectedEmboss, skin.displayActive,
+	};
+	for (size_t i = 0; i < sizeof(colors) / sizeof(colors[0]); i++)
+		metrics->colors[i] = Rgba(colors[i]);
+}
+
+
+// Mobile Kit's action sheet whose answer goes to the interface as a
+// PC_SHEET_ANSWER event: an item's index, or -1 when it was put away
+// (Cancel, a tap above it, Escape).
+class PcActionSheet : public BMobileKit::ActionSheet {
+public:
+	PcActionSheet(BWindow* owner, int32 id, const char* title)
+		:
+		BMobileKit::ActionSheet(owner, title),
+		fId(id),
+		fOwnerId(((PcWindow*)owner)->Id())
+	{
+	}
+
+	virtual void MessageReceived(BMessage* message)
+	{
+		if (message->what == 'mVok' && message->GetInt32("index", -1) >= 0)
+			fAnswered = true;
+		BMobileKit::ActionSheet::MessageReceived(message);
+	}
+
+	virtual bool QuitRequested()
+	{
+		if (!fAnswered) {
+			fAnswered = true;
+			PcEvent event = MakeEvent(PC_SHEET_ANSWER, fOwnerId);
+			event.id = fId;
+			event.buttons = -1;
+			Push(event);
+		}
+		return true;
+	}
+
+private:
+	int32 fId;
+	int32 fOwnerId;
+	bool fAnswered = false;
+};
+
+
+// Opens an action sheet over the main window: `title` (may be empty) and
+// one item per line, "style<TAB>glyph<TAB>label", style 0 a button, 1 a red
+// (destructive) button, 2 an activity with a glyph (BMobileKit::Glyph) in
+// the row above the buttons. Answers with PC_SHEET_ANSWER and `id`.
+int32_t
+pc_host_action_sheet(int32_t id, const char* title, const char* items)
+{
+	PcWindow* main = LockMainWindow();
+	if (main == NULL)
+		return 0;
+	PcActionSheet* sheet = new PcActionSheet(main, id,
+		title != NULL ? title : "");
+	main->Unlock();
+	int32 index = 0;
+	const char* line = items != NULL ? items : "";
+	while (*line != '\0') {
+		const char* end = strchr(line, '\n');
+		BString entry(line, end != NULL ? end - line : strlen(line));
+		line = end != NULL ? end + 1 : line + strlen(line);
+		int32 first = entry.FindFirst('\t');
+		int32 second = first >= 0 ? entry.FindFirst('\t', first + 1) : -1;
+		if (second < 0)
+			continue;
+		BString style, glyph, label;
+		entry.CopyInto(style, 0, first);
+		entry.CopyInto(glyph, first + 1, second - first - 1);
+		entry.CopyInto(label, second + 1, entry.Length() - second - 1);
+		BMessage action(kSheetAnswer);
+		action.AddInt32("sheet", id);
+		action.AddInt32("index", index++);
+		switch (atoi(style.String())) {
+			case 1:
+				sheet->AddAction(label.String(), action,
+					BMobileKit::B_ACTION_DESTRUCTIVE);
+				break;
+			case 2:
+				sheet->AddActivity(label.String(),
+					(BMobileKit::Glyph)atoi(glyph.String()), action);
+				break;
+			default:
+				sheet->AddAction(label.String(), action);
+				break;
+		}
+	}
+	sheet->Open();
+	return 1;
+}
+
+
+// Mobile Kit's toast over the main window (glyph: a BMobileKit::Glyph, 0
+// none).
+void
+pc_host_toast(const char* text, int32_t glyph)
+{
+	PcWindow* main = LockMainWindow();
+	if (main == NULL)
+		return;
+	BMobileKit::ShowToast(main, text, (BMobileKit::Glyph)glyph);
+	main->Unlock();
 }
 
 

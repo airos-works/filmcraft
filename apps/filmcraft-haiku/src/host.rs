@@ -71,6 +71,24 @@ pub mod kind {
     pub const MINIMIZED: i32 = 17;
     pub const COLORS: i32 = 18;
     pub const MENU: i32 = 19;
+    /// air/OS Mobile: the main window's presentation changed (`x` 1: the touch layout).
+    pub const MOBILE_VIEW: i32 = 21;
+    /// An [`super::action_sheet`]'s answer: its `id`, the item's index in `buttons` (-1: none).
+    pub const SHEET_ANSWER: i32 = 22;
+}
+
+/// Mobile Kit's touch metrics and materials ([`mobile_metrics`]). Keep in step with
+/// `PcMobileMetrics` in `host.cpp`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MobileMetrics {
+    /// `TargetSize()`, `ControlHeight()` and the plain font's size, in layout coordinates.
+    pub target: f32,
+    pub control_height: f32,
+    pub font_size: f32,
+    pub dark: i32,
+    /// `CurrentSkin()`'s colours, 0xRRGGBBAA, in the order of `touch::kit::Skin::from_host`.
+    pub colors: [u32; 32],
 }
 
 unsafe extern "C" {
@@ -106,6 +124,9 @@ unsafe extern "C" {
     fn pc_host_claim_types(signature: *const c_char, types: *const c_char) -> i32;
     fn pc_menu_build(spec: *const c_char);
     fn pc_menu_update(spec: *const c_char);
+    fn pc_host_mobile_metrics(metrics: *mut MobileMetrics);
+    fn pc_host_action_sheet(id: i32, title: *const c_char, items: *const c_char) -> i32;
+    fn pc_host_toast(text: *const c_char, glyph: i32);
 }
 
 /// Text for C: interior NULs (never in what we pass) are dropped rather than failing.
@@ -524,4 +545,28 @@ pub fn menu_update(spec: &str) {
     let s = c(spec);
     // SAFETY: a valid C string; the host copies what it needs.
     unsafe { pc_menu_update(s.as_ptr()) }
+}
+
+/// Mobile Kit's touch target, control height, font size and skin colours.
+pub fn mobile_metrics() -> MobileMetrics {
+    let mut m = MobileMetrics::default();
+    // SAFETY: the host fills the struct it is given.
+    unsafe { pc_host_mobile_metrics(&raw mut m) };
+    m
+}
+
+/// Opens Mobile Kit's action sheet over the main window; its answer comes back as a
+/// [`kind::SHEET_ANSWER`] event with `id`. `items` are `style\tglyph\tlabel` lines (see
+/// `pc_host_action_sheet`).
+pub fn action_sheet(id: i32, title: &str, items: &str) -> bool {
+    let (t, i) = (c(title), c(items));
+    // SAFETY: valid C strings; the sheet copies them.
+    unsafe { pc_host_action_sheet(id, t.as_ptr(), i.as_ptr()) != 0 }
+}
+
+/// Mobile Kit's toast over the main window (`glyph` a `BMobileKit::Glyph`, 0 for none).
+pub fn toast(text: &str, glyph: i32) {
+    let t = c(text);
+    // SAFETY: a valid C string; the toast copies it.
+    unsafe { pc_host_toast(t.as_ptr(), glyph) }
 }
