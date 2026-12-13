@@ -74,14 +74,14 @@ FilmCraft is a professional non-linear editor: familiar panels, workspaces, tool
 <!-- airos-ci:latest-builds:start -->
 ## Latest builds
 
-Built automatically by air/OS CI from commit `18d2ea7` on 2026-12-13 ([all files](https://github.com/airos-works/filmcraft/releases/tag/latest)).
+Built automatically by air/OS CI from commit `f73c266` on 2026-12-13 ([all files](https://github.com/airos-works/filmcraft/releases/tag/latest)).
 
 | Architecture | Package |
 |---|---|
-| arm64 | [filmcraft-0.17.0.airos1-5-arm64.hpkg](https://github.com/airos-works/filmcraft/releases/download/latest/filmcraft-0.17.0.airos1-5-arm64.hpkg) |
-| x86_64 | [filmcraft-0.17.0.airos1-5-x86_64.hpkg](https://github.com/airos-works/filmcraft/releases/download/latest/filmcraft-0.17.0.airos1-5-x86_64.hpkg) |
+| arm64 | [filmcraft-0.17.0.airos1-7-arm64.hpkg](https://github.com/airos-works/filmcraft/releases/download/latest/filmcraft-0.17.0.airos1-7-arm64.hpkg) |
+| x86_64 | [filmcraft-0.17.0.airos1-7-x86_64.hpkg](https://github.com/airos-works/filmcraft/releases/download/latest/filmcraft-0.17.0.airos1-7-x86_64.hpkg) |
 
-Install with `pkgman install <file>`, or copy the file into `/boot/system/packages`. Haiku SDK: x86_64 hrev60207-3574-gfbeb58ce19, arm64 hrev60207-3572-g0b3e554d54.
+Install with `pkgman install <file>`, or copy the file into `/boot/system/packages`. Haiku SDK: x86_64 hrev60207-3574-gfbeb58ce19, arm64 hrev60207-3574-gfbeb58ce19.
 <!-- airos-ci:latest-builds:end -->
 
 ## Edit
