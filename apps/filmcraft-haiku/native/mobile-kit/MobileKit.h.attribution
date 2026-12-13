@@ -1,0 +1,8 @@
+asset:        MobileKit.h
+title:        Material Design Icons 7.4.47 outlines in Mobile Kit
+author:       Pictogrammers and contributors
+source:       https://github.com/Templarian/MaterialDesign-SVG/tree/v7.4.47
+license:      Apache-2.0
+license-file: LICENSE-APACHE
+added:        2026-12-13 by air/OS
+notes:        Glyph paths adapted to BShape. The surrounding code is MIT licensed.
