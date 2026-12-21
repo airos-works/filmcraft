@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::mpsc::Sender;
+
 use std::time::{Duration, Instant};
 
 use egui::{ViewportCommand, ViewportId};
@@ -36,7 +36,8 @@ pub struct Shell {
     dev_checked: Instant,
     quit: bool,
     /// The native menu bar, and where its clicks go (the app's command inbox).
-    menu: Option<(Rc<RefCell<NativeMenu<HostSink>>>, Sender<String>)>,
+    menu: Option<Rc<RefCell<NativeMenu<HostSink>>>>,
+    commands: Vec<String>,
     /// When the main window's last frame started, and the shortest time between two
     /// ([`frame_interval`]).
     last_root: Instant,
@@ -132,12 +133,12 @@ impl Shell {
         } else {
             let quit_keys = app.session.shortcuts.primary("app.quit").unwrap_or_else(|| "Cmd+Q".into());
             let menu = Rc::new(RefCell::new(NativeMenu::new(HostSink, filmcraft_ui_egui::i18n::t("Quit FilmCraft"), &quit_keys)));
-            let (tx, rx) = std::sync::mpsc::channel();
+
             let shown = menu.clone();
             app.hooks.menu_changed = Some(Box::new(move |items| shown.borrow_mut().changed(items)));
-            app.command_inbox = Some(rx);
+
             app.ui.show_menu_bar = false;
-            Some((menu, tx))
+            Some(menu)
         };
         Ok(Self {
             app,
@@ -151,9 +152,13 @@ impl Shell {
             dev_checked: Instant::now(),
             quit: false,
             menu,
+            commands: Vec::new(),
             last_root: Instant::now(),
             min_interval: frame_interval(),
-            touch: Rc::new(RefCell::new(crate::touch::film::State { touch: crate::touch::Touch::new(ui_scale), layout: crate::touch::film::Layout::default() })),
+            touch: Rc::new(RefCell::new(crate::touch::film::State {
+                touch: crate::touch::Touch::new(ui_scale),
+                layout: crate::touch::film::Layout::default(),
+            })),
         })
     }
 
@@ -239,10 +244,10 @@ impl Shell {
                     self.viewports.request(ViewportId::ROOT, Duration::ZERO);
                 }
                 kind::MENU => {
-                    if let Some((menu, tx)) = &self.menu
+                    if let Some(menu) = &self.menu
                         && let Some(command) = menu.borrow().command(ev.id)
                     {
-                        let _ = tx.send(command.to_string());
+                        self.commands.push(command.to_string());
                     }
                     self.viewports.request(ViewportId::ROOT, Duration::ZERO);
                 }
@@ -296,12 +301,18 @@ impl Shell {
         self.check_gpu();
         let Some(mut raw) = self.viewports.root_input() else { return };
         self.app.frame_input(&self.ctx, &mut raw);
+        filmcraft_ui_egui::framework::before_input(&self.ctx, &mut self.app);
         let ctx = self.ctx.clone();
         let t0 = Instant::now();
         let mut closing = false;
         let out = ctx.run_ui(raw, |ui| {
             let ctx = ui.ctx().clone();
             closing = ctx.input(|i| i.viewport().close_requested());
+            for id in self.commands.drain(..) {
+                if let Err(e) = filmcraft_ui_egui::menus::invoke(&mut self.app, &ctx, &id, serde_json::json!({})) {
+                    self.app.ui.status = e;
+                }
+            }
             self.app.frame_logic(&ctx, &mut self.frame_info);
             self.app.frame_ui(ui, &mut self.frame_info);
         });

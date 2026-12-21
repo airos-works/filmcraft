@@ -17,7 +17,7 @@
 
 use std::fmt::Write as _;
 
-use filmcraft_ui_egui::menus::{MENUS, MenuItem};
+use filmcraft_ui_egui::{menu_model::MENUS, menus::MenuItem};
 
 /// `B_SHIFT_KEY`, `B_COMMAND_KEY`, `B_CONTROL_KEY`, `B_OPTION_KEY` (`<InterfaceDefs.h>`).
 const SHIFT: u32 = 0x1;
@@ -243,7 +243,14 @@ mod tests {
     }
 
     fn item(id: &str, label: &str, path: &[&str], shortcut: Option<&str>) -> MenuItem {
-        MenuItem { id: id.into(), label: label.into(), path: path.iter().map(|p| p.to_string()).collect(), shortcut: shortcut.map(Into::into), enabled: true, checked: None }
+        MenuItem {
+            id: id.into(),
+            label: label.into(),
+            path: path.iter().map(|p| p.to_string()).collect(),
+            shortcut: shortcut.map(Into::into),
+            enabled: true,
+            checked: None,
+        }
     }
 
     #[test]
@@ -281,11 +288,14 @@ mod tests {
         menu.changed(&items);
         items[1].enabled = false;
         menu.changed(&items);
-        assert_eq!(menu.command(0), Some("edit.undo"));
+        // File precedes Edit, even when the native Quit command is its only item.
+        assert_eq!(menu.command(0), Some(QUIT));
+        assert_eq!(menu.command(1), Some("edit.undo"));
+        assert_eq!(menu.command(2), Some("edit.redo"));
         items.push(item("edit.cut", "Cut", &["Edit"], None));
         menu.changed(&items);
         drop(menu);
         assert_eq!(rec.built.len(), 2);
-        assert_eq!(rec.updated, ["1\tRedo\t0\t-1\n"]);
+        assert_eq!(rec.updated, ["2\tRedo\t0\t-1\n"]);
     }
 }
