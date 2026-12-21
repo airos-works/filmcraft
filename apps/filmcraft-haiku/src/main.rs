@@ -19,7 +19,6 @@ mod audio_in;
 #[path = "../../filmcraft/src/control_server.rs"]
 mod control_server;
 mod damage;
-mod texture_fit;
 #[cfg(target_os = "haiku")]
 mod dialogs;
 #[cfg(target_os = "haiku")]
@@ -31,7 +30,6 @@ mod host;
 mod hw_decode;
 mod keys;
 #[cfg(target_os = "haiku")]
-#[path = "../../filmcraft/src/logging.rs"]
 mod logging;
 #[cfg(target_os = "haiku")]
 mod media_kit;
@@ -47,6 +45,7 @@ mod scanout;
 mod services;
 #[cfg(target_os = "haiku")]
 mod shell;
+mod texture_fit;
 // air/OS Mobile's touch layout (MobileShell).
 mod touch;
 mod viewports;
@@ -91,8 +90,7 @@ fn native_main() -> Result<(), String> {
     use args::Cli;
     host::export_locale();
     let logger = logging::install();
-    let env_port = std::env::var_os("FILMCRAFT_CONTROL_PORT").map(|p| p.to_string_lossy().into_owned());
-    let launch = match args::parse(env_port, std::env::args_os().skip(1)) {
+    let mut launch = match args::parse(std::env::args_os().skip(1)) {
         Ok(Cli::Run(l)) => l,
         Ok(Cli::Help) => {
             print!("{}", args::USAGE.replace("dx12 (Windows), software (Windows, Linux)", "software (air/OS: FILMCRAFT_RENDERER=cpu)"));
@@ -107,12 +105,13 @@ fn native_main() -> Result<(), String> {
             std::process::exit(2);
         }
     };
+    args::resolve_control(&mut launch)?;
     // Before the log file, the settings or the recovery records are touched: a second launch
     // (from Terminal; Tracker hands documents to the running copy itself) passes its files to the
     // running copy and ends. Automation keeps a process of its own in the desktop app, which one
     // executable file can't have here.
     if host::init(SIGNATURE)? == host::Launch::HandedOver {
-        if launch.control_port.is_some() {
+        if launch.control.port.is_some() {
             return Err("FilmCraft is already running from this file; --control needs a copy of its own (run it from another file)".into());
         }
         std::process::exit(0);
@@ -133,7 +132,7 @@ fn native_main() -> Result<(), String> {
     // Panics anywhere go to <data dir>/Logs/crash-<day>.log with a backtrace; the UI pass and
     // frame workers catch them and keep running (filmcraft_ui_egui::crash).
     let alert_logs = log_dir.clone();
-    filmcraft_ui_egui::crash::install(log_dir);
+    craft::platform::logs::crash::install("filmcraft", env!("CARGO_PKG_VERSION"), log_dir);
     services::claim_document_types();
     let workers = worker_threads();
     if let Err(e) = rayon::ThreadPoolBuilder::new().num_threads(workers).thread_name(|i| format!("FilmCraft worker {i}")).build_global() {
@@ -175,7 +174,7 @@ fn native_main() -> Result<(), String> {
             });
             if let Err(e) = &result {
                 log::error!("{e}");
-                filmcraft_ui_egui::crash::record(e);
+                craft::platform::logs::crash::record(e);
                 match &alert_logs {
                     Some(dir) => host::alert("FilmCraft", &format!("{e}\n\nThe logs are in {}.", dir.display())),
                     None => host::alert("FilmCraft", e),
@@ -195,7 +194,8 @@ pub fn guard<T>(what: &str, f: impl FnOnce() -> Result<T, String>) -> Result<T, 
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
         Ok(r) => r,
         Err(payload) => {
-            let msg = payload.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| payload.downcast_ref::<String>().cloned()).unwrap_or_else(|| "panic".into());
+            let msg =
+                payload.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| payload.downcast_ref::<String>().cloned()).unwrap_or_else(|| "panic".into());
             Err(format!("{what} failed: {msg}"))
         }
     }

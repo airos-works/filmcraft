@@ -2,8 +2,6 @@
 //! panels, Tracker, the clipboard, the Locale Kit's languages, the Appearance preferences' colours,
 //! and Media Kit audio. Mirrors `app_creator` in the desktop app's `main.rs`.
 
-use std::sync::atomic::Ordering;
-
 use chrono::TimeZone;
 use filmcraft_engine::Session;
 use filmcraft_engine::autosave::{AutosaveConfig, default_data_dir};
@@ -62,14 +60,24 @@ fn exts<'a>(e: &'a [&'a str]) -> Vec<&'a str> {
 
 /// The app as the desktop app's `app_creator` builds it, with the air/OS services.
 pub fn build_app(ctx: &egui::Context, launch: Launch) -> Result<FilmcraftApp, String> {
-    let Launch { control_port, control_input_only, files, demo, startup_flag, recover, data_dir, graphics: _ } = launch;
-    filmcraft_ui_egui::install_ime_reset_callbacks(ctx);
+    let Launch { control, control_input_only, files, demo, project_folders, startup_flag, recover, data_dir, graphics: _ } = launch;
+    let wake = ctx.clone();
+    let (files_service, panels): (craft::dialogs::service::FileService, craft::dialogs::service::FilePanels) =
+        craft::dialogs::service::FileService::new(craft::host::Wake::new(move || wake.request_repaint()));
+    let services = filmcraft_ui_egui::framework::HostServices {
+        files: std::sync::Arc::new(files_service),
+        clipboard: craft::platform::clipboard::Clipboard::new(NativeClipboard),
+    };
+    filmcraft_ui_egui::framework::install(ctx, filmcraft_ui_egui::os_window::app_id(), services, frame_decision())
+        .map_err(|error| format!("the UI runtime could not be installed: {error}"))?;
+
     // Start the control server before anything touches recovery state (#3436).
-    let control = control_port.map(|port| crate::control_server::start(port, ctx.clone()));
+    let control_port = control.port;
+    let control = control.port.map(|_| crate::control_server::start(&control, ctx));
     if control_input_only && let Some((_, _, Some(why))) = &control {
         return Err(crate::control_server::ControlServerRequired(why.reason()).to_string());
     }
-    let mut session = Session::default();
+    let mut session = if project_folders { Session::local_folder_editor() } else { Session::default() };
     if let Some(dir) = data_dir.clone().or_else(default_data_dir) {
         let mut cfg = AutosaveConfig::new(dir);
         cfg.local_offset = local_offset;
@@ -110,23 +118,39 @@ pub fn build_app(ctx: &egui::Context, launch: Launch) -> Result<FilmcraftApp, St
             Err(e) => log::error!("recovery failed: {e}"),
         }
     }
-    let mut app = FilmcraftApp::new(session);
+    let mut app = FilmcraftApp::new(session, ctx).with_file_panels(panels);
     // air/OS updates FilmCraft as a package (SoftwareUpdater): no start-up check.
     app.set_startup_update_check(false);
     if recover == Some(false) {
         app.dialog = None;
     }
-    app.integrated_titlebar = false;
+    app.disable_updates();
     // Playback through a Media Kit sound player; Settings ▸ Audio Hardware applies on the first
     // frame.
     app.audio = Some(Box::new(crate::audio::MediaKitOut::new()));
     install_hooks(&mut app);
-    if let Some((rx, ready, disabled)) = control {
-        app = if control_input_only { app.with_control_input_only(rx) } else { app.with_control(rx) };
-        if let Some(crate::control_server::DisabledWhy::Token) = &disabled {
-            app = app.with_control_notice(filmcraft_ui_egui::ControlNotice::Token);
+    if let Some((rx, listening, disabled)) = control {
+        // A listener that failed to bind has nothing to hold open.
+        if let Some(listening) = listening {
+            app = app.with_control_listener(listening);
         }
-        ready.store(true, Ordering::Relaxed);
+        // A listener that never came up is reported where a user or agent will see it:
+        // the status bar and `ui.inspect` → `control` (#3313).
+        if let Some(port) = control_port {
+            app.control_status = Some(filmcraft_ui_egui::ControlStatus { port, error: disabled.as_ref().map(crate::control_server::DisabledWhy::reason) });
+        }
+        app = if control_input_only { app.with_control_input_only(rx) } else { app.with_control(rx) };
+        // Each cause is shown in the app as a fully translated sentence (the English
+        // `reason()` stays for the log and the input-only error).
+        match &disabled {
+            Some(crate::control_server::DisabledWhy::Token) => {
+                app = app.with_control_notice(filmcraft_ui_egui::ControlNotice::Token);
+            }
+            Some(crate::control_server::DisabledWhy::Bind { port, error }) => {
+                app = app.with_control_notice(filmcraft_ui_egui::ControlNotice::Bind { port: *port, error: error.clone() });
+            }
+            None => {}
+        }
     }
     Ok(app)
 }
@@ -151,4 +175,101 @@ fn install_hooks(app: &mut FilmcraftApp) {
     h.system_languages = Some(Box::new(|| host::locale().1));
     // Settings ▸ Appearance ▸ Sync with system: the Appearance preferences' panel colour.
     h.system_theme = Some(Box::new(|_ctx: &egui::Context| Some(if host::dark() { egui::Theme::Dark } else { egui::Theme::Light })));
+}
+
+fn frame_decision() -> craft::window::policy::Decision {
+    let backend = craft::host::target::Backend::from_env();
+    // FilmCraft's caption buttons are the Windows ones wherever it draws them (KDE and GNOME too): 46 points wide, the
+    // bar's height, flush with the window's edge, a line, a square and a cross, Close red under the pointer.
+    craft::window::policy::decide_for_family(
+        craft::window::Prefix::new("FILMCRAFT"),
+        backend,
+        craft::window::policy::TitleBarPref::default(),
+        craft::window::policy::CaptionFamily::Windows,
+    )
+}
+
+use craft::platform::clipboard::{BITMAP, ClipboardBackend, ClipboardError, ClipboardImage, Flavor, HTML, TEXT};
+pub struct NativeClipboard;
+
+impl ClipboardBackend for NativeClipboard {
+    fn write(&mut self, flavors: &[Flavor]) -> Result<usize, ClipboardError> {
+        let text = |mime: &str| flavors.iter().find(|f| f.mime == mime).and_then(|f| std::str::from_utf8(&f.data).ok());
+        for (i, f) in flavors.iter().enumerate() {
+            if matches!(f.mime.as_ref(), TEXT | HTML) && host::clipboard_set(text(TEXT).unwrap_or_default(), text(HTML)) {
+                return Ok(i);
+            }
+            if let Some(image) = f.rgba8_image() {
+                use image::ImageEncoder;
+                let mut png = Vec::new();
+                image::codecs::png::PngEncoder::new(&mut png)
+                    .write_image(&image.rgba, image.width, image.height, image::ExtendedColorType::Rgba8)
+                    .map_err(|_| ClipboardError::Unavailable)?;
+                if host::clipboard_set_picture("image/png", &png) {
+                    return Ok(i);
+                }
+            } else if f.mime.starts_with("image/") && host::clipboard_set_picture(&f.mime, &f.data) {
+                return Ok(i);
+            }
+        }
+        if flavors.is_empty() && host::clipboard_set("", None) {
+            return Ok(0);
+        }
+        Err(ClipboardError::Unavailable)
+    }
+
+    fn read(&mut self, mimes: &[&str], limit: u64) -> Result<Option<Flavor>, ClipboardError> {
+        for &mime in mimes {
+            if mime == BITMAP {
+                if let Some(image) = self.read_image(limit)? {
+                    return Ok(Some(Flavor::rgba8(&image)));
+                }
+            } else if let Some(bytes) = host::clipboard_get(mime) {
+                if bytes.len() as u64 > limit {
+                    return Err(ClipboardError::TooLarge { limit });
+                }
+                return Ok(Some(Flavor::new(mime.to_owned(), bytes)));
+            }
+        }
+        Ok(None)
+    }
+
+    fn read_image(&mut self, limit: u64) -> Result<Option<ClipboardImage>, ClipboardError> {
+        for mime in ["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"] {
+            if let Some(bytes) = host::clipboard_get(mime) {
+                if bytes.len() as u64 > limit {
+                    return Err(ClipboardError::TooLarge { limit });
+                }
+                let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|_| ClipboardError::Unavailable)?;
+                let mut limits = image::Limits::default();
+                limits.max_alloc = Some(limit);
+                reader.limits(limits);
+                if let Ok(img) = reader.decode() {
+                    if u64::from(img.width()) * u64::from(img.height()) > limit / 4 {
+                        return Err(ClipboardError::TooLarge { limit });
+                    }
+                    return Ok(Some(ClipboardImage { width: img.width(), height: img.height(), rgba: img.into_rgba8().into_raw() }));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    fn read_files(&mut self, limit: usize) -> Result<Option<Vec<std::path::PathBuf>>, ClipboardError> {
+        let Some(bytes) = host::clipboard_get("text/uri-list") else { return Ok(None) };
+        let paths: Vec<_> = String::from_utf8_lossy(&bytes)
+            .lines()
+            .filter_map(|line| line.strip_prefix("file://"))
+            .filter(|p| p.starts_with('/'))
+            .map(std::path::PathBuf::from)
+            .collect();
+        if paths.len() > limit {
+            return Err(ClipboardError::TooLarge { limit: limit as u64 });
+        }
+        Ok(Some(paths))
+    }
+
+    fn has(&mut self, mimes: &[&str]) -> bool {
+        mimes.iter().any(|&m| host::clipboard_get(if m == BITMAP { "image/png" } else { m }).is_some())
+    }
 }

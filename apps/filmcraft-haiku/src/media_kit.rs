@@ -14,7 +14,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use filmcraft_color::ColorInfo;
 use filmcraft_frame::{AudioBuffer, PixelData, VideoFrame};
-use filmcraft_media::{AudioStreamInfo, FrameRequest, MediaError, MediaInfo, MediaKind, MediaSource, ReaderOpener, SharedReader, SharedSource, VideoStreamInfo};
+use filmcraft_media::{
+    AudioStreamInfo, FrameRequest, MediaError, MediaInfo, MediaKind, MediaSource, ReaderOpener, SharedReader, SharedSource, VideoStreamInfo,
+};
 use filmcraft_time::{FrameRate, TICKS_PER_SECOND, Tick};
 
 #[repr(C)]
@@ -165,10 +167,13 @@ impl MediaKitSource {
         let channels = usize::try_from(raw.channels).unwrap_or(0);
         let container = text(&raw.container);
         let info = MediaInfo {
+            drop_frame_timecode: false,
             name: name.to_string(),
             kind: if video { MediaKind::Movie } else { MediaKind::AudioOnly },
             duration,
             video: video.then(|| VideoStreamInfo {
+                dolby_vision: None,
+                dolby_vision_switches: false,
                 width,
                 height,
                 frame_rate,
@@ -182,7 +187,12 @@ impl MediaKitSource {
                 color_assumed: None,
             }),
             audio_streams: if audio {
-                vec![AudioStreamInfo { sample_rate: rate.round() as u32, channels: channels as u32, codec: format!("{} (Media Kit)", text(&raw.audio_codec)), bits_per_sample: None }]
+                vec![AudioStreamInfo {
+                    sample_rate: rate.round() as u32,
+                    channels: channels as u32,
+                    codec: format!("{} (Media Kit)", text(&raw.audio_codec)),
+                    bits_per_sample: None,
+                }]
             } else {
                 Vec::new()
             },
@@ -241,7 +251,14 @@ impl MediaSource for MediaKitSource {
             return Err(MediaError::Decode("short picture from the Media Kit".into()));
         }
         let pts = Tick(i64::try_from(i128::from(shown) * i128::from(TICKS_PER_SECOND) / 1_000_000).unwrap_or(0));
-        Ok(Arc::new(VideoFrame { width: self.width, height: self.height, data: PixelData::Rgba8(Arc::new(rgba)), color: ColorInfo::SRGB_FULL, par: self.par, pts }))
+        Ok(Arc::new(VideoFrame {
+            width: self.width,
+            height: self.height,
+            data: PixelData::Rgba8(Arc::new(rgba)),
+            color: ColorInfo::SRGB_FULL,
+            par: self.par,
+            pts,
+        }))
     }
 
     fn audio(&self, start: i64, frames: usize, sample_rate: u32) -> filmcraft_media::Result<AudioBuffer> {
@@ -292,7 +309,8 @@ const SHARED: &[&str] = &["mp4", "m4v", "mov", "qt", "mkv", "mka", "webm", "avi"
 
 /// Files only the Media Kit reads (`filmcraft_media::VIDEO_EXTENSIONS` and `AUDIO_EXTENSIONS`
 /// name them on air/OS, so they can be imported).
-const MEDIA_KIT_ONLY: &[&str] = &["wmv", "asf", "flv", "f4v", "dv", "dif", "rm", "rmvb", "divx", "xvid", "ogv", "ogm", "3g2", "nut", "wma", "ra", "ape", "au", "snd", "wv"];
+const MEDIA_KIT_ONLY: &[&str] =
+    &["wmv", "asf", "flv", "f4v", "dv", "dif", "rm", "rmvb", "divx", "xvid", "ogv", "ogm", "3g2", "nut", "wma", "ra", "ape", "au", "snd", "wv"];
 
 fn extension(name: &str) -> String {
     name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default()

@@ -191,7 +191,7 @@ impl MkDecoder {
             .take(|bytes, pts| {
                 let split = stride.saturating_mul(rows).min(bytes.len());
                 let (luma, chroma) = bytes.split_at(split);
-                to_frame(&Biplanar { luma, chroma, stride, rows }, &geometry).map(|frame| DecodedFrame { pts, frame, draft: false })
+                to_frame(&Biplanar { luma, chroma, stride, chroma_stride: stride, rows }, &geometry).map(|frame| DecodedFrame { pts, frame, draft: false })
             })
             .into_iter()
             .collect::<std::result::Result<Vec<_>, String>>()

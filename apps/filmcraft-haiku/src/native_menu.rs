@@ -17,7 +17,7 @@
 
 use std::fmt::Write as _;
 
-use filmcraft_ui_egui::menus::{MENUS, MenuItem};
+use filmcraft_ui_egui::{menu_model::MENUS, menus::MenuItem};
 
 /// `B_SHIFT_KEY`, `B_COMMAND_KEY`, `B_CONTROL_KEY`, `B_OPTION_KEY` (`<InterfaceDefs.h>`).
 const SHIFT: u32 = 0x1;
@@ -243,7 +243,14 @@ mod tests {
     }
 
     fn item(id: &str, label: &str, path: &[&str], shortcut: Option<&str>) -> MenuItem {
-        MenuItem { id: id.into(), label: label.into(), path: path.iter().map(|p| p.to_string()).collect(), shortcut: shortcut.map(Into::into), enabled: true, checked: None }
+        MenuItem {
+            id: id.into(),
+            label: label.into(),
+            path: path.iter().map(|p| p.to_string()).collect(),
+            shortcut: shortcut.map(Into::into),
+            enabled: true,
+            checked: None,
+        }
     }
 
     #[test]

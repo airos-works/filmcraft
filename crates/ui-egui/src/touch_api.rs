@@ -23,7 +23,6 @@ pub fn set_layout(layout: Option<Layout>) {
 /// The UI pass's drawing with the host's layout, when one is set; false when it is not.
 pub(crate) fn draw(app: &mut FilmcraftApp, ui: &mut egui::Ui) -> bool {
     let Some(mut layout) = LAYOUT.with(|slot| slot.borrow_mut().take()) else { return false };
-    crate::i18n::set_current(app.ui.language);
     layout(app, ui);
     LAYOUT.with(|slot| {
         let mut slot = slot.borrow_mut();
@@ -36,10 +35,7 @@ pub(crate) fn draw(app: &mut FilmcraftApp, ui: &mut egui::Ui) -> bool {
 
 /// The dialogs and windows the desktop layout draws over its panels; a host layout calls it
 /// after its own panels.
-pub fn overlays(app: &mut FilmcraftApp, ctx: &egui::Context) {
-    // The Timeline has had its chance to place a file drop this frame.
-    app.pending_timeline_drop = None;
-    crate::panels::dialogs::show(app, ctx);
-    crate::panels::file_dialogs::show_overwrite(app, ctx);
-    crate::updates_ui::show(app, ctx);
+pub fn overlays(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
+    crate::panels::dialogs::show(app, ui.ctx());
+    crate::updates_ui::show(app, ui);
 }

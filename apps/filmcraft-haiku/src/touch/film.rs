@@ -14,7 +14,7 @@ use egui::{Align2, Color32, CornerRadius, Rect, Sense, Ui, pos2, vec2};
 use filmcraft_ui_egui::FilmcraftApp;
 use filmcraft_ui_egui::panels;
 
-use super::kit::{self, Face, Glyph, Metrics, Segment, SheetPlace, Shape2};
+use super::kit::{self, Face, Glyph, Metrics, Segment, Shape2, SheetPlace};
 use super::{SheetItem, Touch, glyph};
 
 /// The panes the layout opens as sheets.
@@ -103,14 +103,14 @@ pub fn frame(app: &mut FilmcraftApp, ui: &mut Ui, st: &mut State) {
     status_toast(app, st);
     m.apply_spacing(ui.style_mut());
     let full = ui.max_rect();
-    ui.painter().rect_filled(full, 0.0, app.tokens.app_bg);
+    ui.painter().rect_filled(full, 0.0, ui.visuals().window_fill);
     let phone = m.is_phone(full.width());
     if st.layout.browser {
         browser(app, ui, st, &m);
     } else {
         editor(app, ui, st, &m, phone);
     }
-    filmcraft_ui_egui::touch_api::overlays(app, &ctx);
+    filmcraft_ui_egui::touch_api::overlays(app, ui);
 }
 
 /// A new status message (an edit that could not be made, a save…) as a toast.
@@ -217,7 +217,11 @@ fn browser(app: &mut FilmcraftApp, ui: &mut Ui, st: &mut State, m: &Metrics) {
         }
         cards.push((filmcraft_ui_egui::menus::recent_name(path).trim_end_matches(".fcproj").to_owned(), path.clone(), Some(format!("file.openRecent.{i}"))));
     }
-    cards.push((filmcraft_ui_egui::i18n::t("Demo project").to_owned(), filmcraft_ui_egui::i18n::t("A cut sequence with transitions, effects and music").to_owned(), Some("file.openDemoProject".into())));
+    cards.push((
+        filmcraft_ui_egui::i18n::t("Demo project").to_owned(),
+        filmcraft_ui_egui::i18n::t("A cut sequence with transitions, effects and music").to_owned(),
+        Some("file.openDemoProject".into()),
+    ));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(m.font)).layout(egui::Layout::top_down(egui::Align::Min)));
     egui::ScrollArea::vertical().id_salt("fc-touch-projects").auto_shrink([false, false]).show(&mut child, |ui| {
         let width = ui.available_width();
@@ -320,9 +324,9 @@ fn editor(app: &mut FilmcraftApp, ui: &mut Ui, st: &mut State, m: &Metrics, phon
         let title = PANES.iter().find(|(p, _)| *p == pane).map_or("", |(_, t)| filmcraft_ui_egui::i18n::t(t));
         let open = kit::sheet_fixed(ui, m, "fc-touch-pane", place, title, |ui| {
             let rect = ui.max_rect();
-            ui.painter().rect_filled(rect, 0.0, app.tokens.panel_bg);
+            ui.painter().rect_filled(rect, 0.0, ui.visuals().panel_fill);
             kit::app_style(ui, |ui| match pane {
-                Pane::Media => panels::project::show(app, ui, rect),
+                Pane::Media => panels::project::show_embedded(app, ui, rect),
                 Pane::Inspector => panels::effect_controls::show(app, ui, rect),
             });
         });
@@ -388,10 +392,26 @@ fn transport_bar(app: &mut FilmcraftApp, ui: &mut Ui, m: &Metrics, rect: Rect, p
     }
     let mut right = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::right_to_left(egui::Align::Center)));
     right.spacing_mut().item_spacing.x = m.font * 0.3;
-    if kit::button(&mut right, m, Shape2::Rounded, if phone { Face::Glyph(Glyph::More) } else { Face::GlyphText(Glyph::More, filmcraft_ui_egui::i18n::t("Clip")) }, true).clicked() {
+    if kit::button(
+        &mut right,
+        m,
+        Shape2::Rounded,
+        if phone { Face::Glyph(Glyph::More) } else { Face::GlyphText(Glyph::More, filmcraft_ui_egui::i18n::t("Clip")) },
+        true,
+    )
+    .clicked()
+    {
         *clip = true;
     }
-    if kit::button(&mut right, m, Shape2::Rounded, if phone { Face::Glyph(Glyph::Scissors) } else { Face::GlyphText(Glyph::Scissors, filmcraft_ui_egui::i18n::t("Split")) }, true).clicked() {
+    if kit::button(
+        &mut right,
+        m,
+        Shape2::Rounded,
+        if phone { Face::Glyph(Glyph::Scissors) } else { Face::GlyphText(Glyph::Scissors, filmcraft_ui_egui::i18n::t("Split")) },
+        true,
+    )
+    .clicked()
+    {
         run(app, &ctx, "sequence.addEdit");
     }
     // The LCD between them.

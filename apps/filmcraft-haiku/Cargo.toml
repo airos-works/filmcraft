@@ -24,6 +24,7 @@ name = "FilmCraft"
 path = "src/main.rs"
 
 [dependencies]
+craft = { workspace = true, features = ["ui", "automation", "automation-agents", "control-protocol", "dialogs", "window", "platform-clipboard", "font-catalog"] }
 filmcraft-engine.workspace = true
 filmcraft-export.workspace = true
 filmcraft-gpu.workspace = true
