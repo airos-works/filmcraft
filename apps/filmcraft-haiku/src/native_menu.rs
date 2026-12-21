@@ -288,11 +288,14 @@ mod tests {
         menu.changed(&items);
         items[1].enabled = false;
         menu.changed(&items);
-        assert_eq!(menu.command(0), Some("edit.undo"));
+        // File precedes Edit, even when the native Quit command is its only item.
+        assert_eq!(menu.command(0), Some(QUIT));
+        assert_eq!(menu.command(1), Some("edit.undo"));
+        assert_eq!(menu.command(2), Some("edit.redo"));
         items.push(item("edit.cut", "Cut", &["Edit"], None));
         menu.changed(&items);
         drop(menu);
         assert_eq!(rec.built.len(), 2);
-        assert_eq!(rec.updated, ["1\tRedo\t0\t-1\n"]);
+        assert_eq!(rec.updated, ["2\tRedo\t0\t-1\n"]);
     }
 }
