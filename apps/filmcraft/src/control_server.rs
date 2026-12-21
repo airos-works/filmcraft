@@ -66,4 +66,5 @@ pub fn start(options: &ControlOptions, ctx: &egui::Context) -> (Receiver<Control
 }
 
 #[cfg(test)]
+#[cfg_attr(target_os = "haiku", path = "control_server/tests.rs")]
 mod tests;
